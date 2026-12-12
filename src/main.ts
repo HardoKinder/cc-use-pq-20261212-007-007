@@ -6,7 +6,7 @@ import { areaLedger, issueWindow, compareSources } from "./program/ledger.js";
 import { walkSchedule, stopSummary } from "./signs/sweep.js";
 import { scanDifferences } from "./stream/provenance.js";
 import { location, readSource } from "./program/files.js";
-import { explainDisplay, overlappingDisplays, routeHandoff } from "./signs/explain.js";
+import { explainDisplay, overlappingDisplays, routeHandoff, reconcileBoards } from "./signs/explain.js";
 import { inventory } from "./program/intake.js";
 import { assembleBoard, boardDiff } from "./signs/boards.js";
 import { compareLanguages } from "./signs/localized.js";
@@ -25,6 +25,7 @@ const HELP = [
   "board CHUNK AREA VERSION FROM TO LOCALES SOURCE...",
   "explain CHUNK AREA VERSION FROM TO DISPLAY LOCALE SOURCE...",
   "overlaps CHUNK AREA VERSION FROM TO LIMIT SOURCE...",
+  "reconcile CHUNK AREA VERSION FROM TO LIMIT SOURCE...",
   "handoff CHUNK AREA OLD NEW SOURCE...",
   "save CHUNK AREA VERSION FROM TO LOCALES RECEIPT SOURCE...",
   "verify CHUNK RECEIPT SOURCE...",
@@ -131,8 +132,12 @@ export async function command(args: string[]) {
   if (verb === "explain") {
     return explainDisplay(await source(fields.slice(6)), ...request(fields), id(fields[4]), locale(fields[5]));
   }
-  if (verb === "overlaps") {
-    return overlappingDisplays(await source(fields.slice(5)), ...request(fields), numeric(fields[4], 1, 200));
+  if (verb === "overlaps" || verb === "reconcile") {
+    const program = await source(fields.slice(5));
+    const requestArgs = request(fields);
+    const cap = numeric(fields[4], 1, 200);
+    return verb === "reconcile" ? reconcileBoards(program, ...requestArgs, cap)
+      : overlappingDisplays(program, ...requestArgs, cap);
   }
   if (verb === "handoff") {
     return routeHandoff(await source(fields.slice(3)), id(fields[0]), numeric(fields[1], 1, 65535), numeric(fields[2], 1, 65535));

@@ -1,7 +1,8 @@
-import { id, integer, type Locale, type Proof } from "../program/events.js";
+import { id, type Locale } from "../program/events.js";
 import { type Program, origins, typed } from "../program/intake.js";
 import { localeReview } from "./localized.js";
 import { routeSchedule } from "./calendar.js";
+import { reconcileBoards } from "./reconcile.js";
 
 export function explainDisplay(program: Program, area: string, version: number, from: number, to: number,
   display: string, locale: Locale) {
@@ -24,63 +25,25 @@ export function explainDisplay(program: Program, area: string, version: number, 
     evidence: origins([...item.origins, ...schedule.route?.origins ?? [], ...native.origins, ...fallback?.origins ?? []]) };
 }
 
-interface AuditRow {
-  display: string;
-  stop: string;
-  from: number;
-  to: number;
-  minutes: number;
-  evidence: Proof[];
+/**
+ * Backward-compatible conflict entry point. The full board reconciliation
+ * (physical board identity, legal handoffs, unconfirmed records and per
+ * segment reasons) lives in {@link reconcileBoards}; this keeps the original
+ * signature and the `collisions` / `results` / `omitted` / `usable` contract
+ * while exposing the richer diagnostics as additional fields.
+ */
+export function overlappingDisplays(program: Program, area: string, version: number, from: number, to: number, limit: number) {
+  return reconcileBoards(program, area, version, from, to, limit);
 }
 
-export function overlappingDisplays(program: Program, area: string, version: number, from: number, to: number, limit: number) {
-  integer(limit, 1, 200, "conflict cap");
-  const schedule = routeSchedule(program, area, version, from, to);
-  const byStop = new Map<string, typeof schedule.events>();
-  for (const row of schedule.events) {
-    const group = byStop.get(row.record.stop) ?? [];
-    group.push(row);
-    byStop.set(row.record.stop, group);
-  }
-  let count = 0;
-  const collisions: Array<{ stop: string; left: string; right: string; from: number; to: number; evidence: Proof[] }> = [];
-  const accepted: AuditRow[] = [];
-  for (const [stop, rows] of Array.from(byStop).sort(([a], [b]) => a.localeCompare(b, "en"))) {
-    if (rows.length > 256) {
-      throw new RangeError("too many scheduled displays at one stop");
-    }
-    let active: typeof schedule.events = [];
-    const disputed = new Set<string>();
-    for (const next of rows) {
-      const begin = Math.max(next.record.start, from);
-      const end = Math.min(next.record.end, to);
-      active = active.filter(row => row.record.end > begin);
-      for (const prior of active) {
-        const through = Math.min(end, prior.record.end);
-        if (through <= begin) {
-          continue;
-        }
-        disputed.add(prior.record.display);
-        disputed.add(next.record.display);
-        count++;
-        if (collisions.length < limit) {
-          collisions.push({ stop, left: prior.record.display, right: next.record.display, from: begin, to: through,
-            evidence: origins([...prior.origins, ...next.origins]) });
-        }
-      }
-      active.push(next);
-    }
-    for (const item of rows) {
-      if (!disputed.has(item.record.display)) {
-        const start = Math.max(item.record.start, from);
-        const end = Math.min(item.record.end, to);
-        accepted.push({ display: item.record.display, stop, from: start, to: end, minutes: end - start, evidence: origins(item.origins) });
-      }
-    }
-  }
-  return { area, version, from, to, usable: accepted.length, collisions: count,
-    results: collisions, omitted: count - collisions.length, usableWindow: accepted.slice(0, limit) };
-}
+export {
+  reconcileBoards, boardConflicts, reconcileBoardOccupancy, analyzeBoardReconciliation,
+  boardOverlaps, overlapReport, conflictReport, reconcileSchedule, boardSchedule, explainBoardSchedule,
+} from "./reconcile.js";
+export type {
+  BoardReconciliation, CollisionDiagnostic, HandoffDiagnostic, UnconfirmedRecord,
+  BoardMismatch, BoardSegment, UsableRow, BoardSummary, SourceLocationRow, DamageRow,
+} from "./reconcile.js";
 
 export function routeHandoff(program: Program, area: string, first: number, next: number) {
   if (next <= first) {

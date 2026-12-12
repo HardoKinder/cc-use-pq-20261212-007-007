@@ -51,6 +51,23 @@ export type Event = {
   start: number;
   end: number;
   revision: number;
+  /**
+   * Physical board (牌位) code the activity is actually mounted on.
+   * When omitted the board is identified by the registered stop, preserving
+   * the legacy stop-scoped schedule.
+   */
+  board?: string;
+};
+export type BoardRegistration = {
+  kind: "board";
+  area: string;
+  revision: number;
+  /** Stable code of the physical sign board / plaque. */
+  board: string;
+  /** Route stop where the physical board is mounted. */
+  stop: string;
+  /** Optional activity short name physically assigned to this board. */
+  display?: string;
 };
 export type Caption = {
   kind: "caption";
@@ -81,7 +98,7 @@ export type Closure = {
   start: number;
   end: number;
 };
-export type ProgrammeRecord = Route | Event | Caption | Review | Closure;
+export type ProgrammeRecord = Route | Event | BoardRegistration | Caption | Review | Closure;
 export type Proof = Omit<Frame, "value">;
 export type Item<R extends ProgrammeRecord = ProgrammeRecord> = { record: R; origins: Proof[] };
 
@@ -121,11 +138,51 @@ export function parseRecord(raw: unknown): ProgrammeRecord {
     return { kind, area: id(row.area), revision: revision(row.revision), name: cleanText(row.name), stops };
   }
   if (kind === "event") {
-    const row = values(raw, ["kind", "area", "routeRevision", "display", "stop", "start", "end", "revision"]);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new RangeError("record must be an object");
+    }
+    const row = raw as Record<string, unknown>;
+    const required = ["kind", "area", "routeRevision", "display", "stop", "start", "end", "revision"];
+    // The physical board may be declared as `board` (canonical) or `plaque`
+    // (the task vocabulary); no other extra keys and at most one board alias.
+    const optional = ["board", "plaque"];
+    const keys = Object.keys(row);
+    const extras = keys.filter(key => !required.includes(key));
+    if (keys.length < required.length
+        || required.some(key => !Object.hasOwn(row, key))
+        || extras.length > 1 || extras.some(key => !optional.includes(key))) {
+      throw new RangeError("unexpected record shape");
+    }
     const start = time(row.start);
-    return { kind, area: id(row.area), routeRevision: revision(row.routeRevision),
-      display: id(row.display), stop: id(row.stop), start, end: integer(row.end, start + 1, 43_200, "event end"),
+    const record: Event = { kind, area: id(row.area), routeRevision: revision(row.routeRevision),
+      display: id(row.display), stop: id(row.stop), start,
+      end: integer(row.end, start + 1, 43_200, "event end"),
       revision: revision(row.revision) };
+    if (Object.hasOwn(row, "board")) {
+      record.board = id(row.board);
+    } else if (Object.hasOwn(row, "plaque")) {
+      record.board = id(row.plaque);
+    }
+    return record;
+  }
+  if (kind === "board") {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new RangeError("record must be an object");
+    }
+    const row = raw as Record<string, unknown>;
+    const required = ["kind", "area", "revision", "board", "stop"];
+    const keys = Object.keys(row);
+    if (keys.length < required.length || keys.length > required.length + 1
+        || required.some(key => !Object.hasOwn(row, key))
+        || (keys.length === required.length + 1 && !Object.hasOwn(row, "display"))) {
+      throw new RangeError("unexpected record shape");
+    }
+    const record: BoardRegistration = { kind, area: id(row.area), revision: revision(row.revision),
+      board: id(row.board), stop: id(row.stop) };
+    if (Object.hasOwn(row, "display")) {
+      record.display = id(row.display);
+    }
+    return record;
   }
   if (kind === "caption") {
     const row = values(raw, ["kind", "area", "display", "revision", "locale", "text", "author"]);
@@ -155,6 +212,9 @@ export function recordKey(row: ProgrammeRecord) {
   }
   if (row.kind === "closure") {
     return row.area + "/closure/" + row.section + "/" + row.revision;
+  }
+  if (row.kind === "board") {
+    return row.area + "/board/" + row.board + "/" + row.revision;
   }
   const value = row.area + "/" + row.kind + "/" + row.display + "/" + row.revision;
   return row.kind === "event" ? value : value + "/" + row.locale;

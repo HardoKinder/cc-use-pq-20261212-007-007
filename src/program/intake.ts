@@ -8,6 +8,8 @@ export interface Program {
   areas: Map<string, Item[]>;
   notes: { source: string; ordinal?: number; offset: number; kind: string }[];
   totalNotes: number;
+  /** Original filesystem path bound to each stream id, when the stream came from a file. */
+  locations: Record<string, string | null>;
 }
 
 export function orderProof(a: Proof, b: Proof) {
@@ -17,12 +19,13 @@ export function origins(rows: Proof[]) {
   return Array.from(new Map(rows.map(row => [row.source + "/" + row.ordinal, row])).values()).sort(orderProof);
 }
 
-export function openProgram(sources: { id: string; data: FrameRead }[]): Program {
+export function openProgram(sources: { id: string; data: FrameRead; path?: string }[]): Program {
   if (sources.length > 32 || sources.reduce((sum, row) => sum + row.data.bytes, 0) > FRAME_BUDGET.bytes * 2) {
     throw new RangeError("intake source budget exceeded");
   }
   const seen = new Set<string>();
-  const report: Program = { sources: [], accepted: new Map(), conflicting: new Map(), areas: new Map(), notes: [], totalNotes: 0 };
+  const report: Program = { sources: [], accepted: new Map(), conflicting: new Map(), areas: new Map(),
+    notes: [], totalNotes: 0, locations: {} };
   const variants = new Map<string, Item[]>();
   let count = 0;
   for (const source of sources.toSorted((a, b) => a.id.localeCompare(b.id, "en"))) {
@@ -31,6 +34,7 @@ export function openProgram(sources: { id: string; data: FrameRead }[]): Program
       throw new RangeError("source tag appears twice");
     }
     seen.add(source.id);
+    report.locations[source.id] = source.path ?? null;
     report.totalNotes += source.data.totalIssues;
     for (const note of source.data.issues) {
       if (report.notes.length < 1024) {
@@ -94,4 +98,10 @@ export function typed<K extends ProgrammeRecord["kind"]>(input: Program, area: s
 export function inventory(program: Program) {
   return { sources: program.sources, accepted: program.accepted.size,
     controversial: Array.from(program.conflicting.keys()).sort(), totalNotes: program.totalNotes, notes: program.notes };
+}
+
+/** Trustworthy binding of each stream id to the original file location it was read from. */
+export function sourceLocations(program: Program) {
+  return program.sources.map(source => ({ id: source.id, path: program.locations[source.id] ?? null,
+    bytes: source.bytes, typed: source.typed, malformed: source.malformed }));
 }

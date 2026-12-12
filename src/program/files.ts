@@ -1,8 +1,8 @@
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
-import { FRAME_BUDGET, FrameStream } from "../stream/framing.js";
+import { open, stat } from "node:fs/promises";
+import { FRAME_BUDGET, FrameStream, type FrameRead } from "../stream/framing.js";
 import { id, integer } from "./events.js";
-import { openProgram } from "./intake.js";
+import { openProgram, type Program } from "./intake.js";
 
 export interface Material {
   path: string;
@@ -42,7 +42,7 @@ export async function readSource(source: Material, chunkSize: number, limit: num
     if (last.size !== before.size || last.mtimeNs !== before.mtimeNs || last.ctimeNs !== before.ctimeNs) {
       throw new RangeError("source changed while scanning");
     }
-    return { id: source.id, data: reader.finish() };
+    return { id: source.id, path: source.path, data: reader.finish() };
   } finally {
     await handle.close();
   }
@@ -57,7 +57,7 @@ export async function streamFiles(args: string[], chunkSize: number) {
     throw new RangeError("source identifier must be unique");
   }
   let available = FRAME_BUDGET.bytes * 2;
-  const received = [];
+  const received: { id: string; path: string; data: FrameRead }[] = [];
   for (const source of sources) {
     const data = await readSource(source, chunkSize, Math.min(available, FRAME_BUDGET.bytes));
     available -= data.data.bytes;
@@ -94,4 +94,29 @@ export async function readDocument(path: string, capacity: number) {
   } finally {
     await fd.close();
   }
+}
+
+/**
+ * Re-attest every stream id's bound original location. A binding is trusted
+ * only when the path still resolves to a regular file whose size equals the
+ * byte count the framing reader actually consumed.
+ */
+export async function verifySourceLocations(program: Program) {
+  return Promise.all(program.sources.map(async source => {
+    const path = program.locations[source.id] ?? null;
+    if (!path) {
+      return { id: source.id, path: null as string | null, trusted: false as const,
+        bytes: source.bytes, size: null as number | null, reason: "no original file location bound to this stream" };
+    }
+    try {
+      const info = await stat(path, { bigint: true });
+      const size = Number(info.size);
+      const trusted = info.isFile() && size === source.bytes;
+      return { id: source.id, path, trusted, bytes: source.bytes, size,
+        reason: trusted ? "path resolves to the exact scanned byte range" : "file size no longer matches the scanned bytes" };
+    } catch (error) {
+      return { id: source.id, path, trusted: false as const, bytes: source.bytes, size: null,
+        reason: error instanceof Error ? error.message : "original location is unreadable" };
+    }
+  }));
 }

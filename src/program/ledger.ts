@@ -17,7 +17,7 @@ export function issueWindow(input: Program, source: string, from: number, limit:
 }
 
 type Category = ProgrammeRecord["kind"];
-const categories: readonly Category[] = ["route", "event", "caption", "review", "closure"];
+const categories: readonly Category[] = ["route", "event", "board", "caption", "review", "closure"];
 
 export function areaLedger(input: Program, area: string, type: Category | "all", cap: number) {
   id(area);
